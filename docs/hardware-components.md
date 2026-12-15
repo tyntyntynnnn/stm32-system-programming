@@ -50,3 +50,12 @@ RX: PA10.
 
 Wokwi Simulator.
 Випробування на фізичній платі не проводилися.
+
+
+## Datasheets
+
+- STM32F103C8T6: https://www.st.com/resource/en/datasheet/stm32f103c8.pdf
+- MPU-6050: https://product.tdk.com/system/files/dam/doc/product/sensor/mortion-inertial/imu/data_sheet/mpu-6000-datasheet1.pdf
+- Pushbutton: https://docs.wokwi.com/parts/wokwi-pushbutton
+- Potentiometer: https://docs.wokwi.com/parts/wokwi-potentiometer
+- Logic Analyzer: https://docs.wokwi.com/parts/wokwi-logic-analyzer

@@ -33,6 +33,13 @@
       "top": 290,
       "left": 320,
       "attrs": {}
+    },
+    {
+      "type": "wokwi-logic-analyzer",
+      "id": "logic",
+      "top": 120,
+      "left": -160,
+      "attrs": {}
     }
   ],
   "connections": [
@@ -105,6 +112,42 @@
     [
       "stm32:GND.1",
       "pot:GND",
+      "black",
+      []
+    ],
+    [
+      "stm32:A9",
+      "logic:D0",
+      "green",
+      []
+    ],
+    [
+      "stm32:B12",
+      "logic:D1",
+      "blue",
+      []
+    ],
+    [
+      "stm32:C13",
+      "logic:D2",
+      "orange",
+      []
+    ],
+    [
+      "stm32:B6",
+      "logic:D3",
+      "yellow",
+      []
+    ],
+    [
+      "stm32:B7",
+      "logic:D4",
+      "purple",
+      []
+    ],
+    [
+      "stm32:GND.1",
+      "logic:GND",
       "black",
       []
     ]
