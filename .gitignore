@@ -1,0 +1,10 @@
+build/
+build-docker/
+.o
+.elf
+.hex
+.bin
+.map
+.lst
+*.d
+.vscode/
