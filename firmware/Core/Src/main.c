@@ -21,6 +21,10 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "selftest.h"
+
+#include "mpu6050.h"
+
 #include <stdio.h>
 
 /* USER CODE END Includes */
@@ -117,7 +121,39 @@ int main(void)
                       sizeof(mpu_error) - 1, HAL_MAX_DELAY);
   }
   MX_ADC1_Init();
-  /* USER CODE END 2 */
+  
+uint8_t mpu_id = 0;
+char mpu_msg[96];
+
+HAL_StatusTypeDef mpu_status =
+    MPU6050_GetID(&hi2c1, &mpu_id);
+
+int mpu_len = snprintf(mpu_msg,
+    sizeof(mpu_msg),
+    "WHO_AM_I: 0x%02X status=%d\r\n",
+    (unsigned int)mpu_id, (int)mpu_status);
+
+if (mpu_len > 0 && mpu_len < sizeof(mpu_msg)) {
+    HAL_UART_Transmit(&huart1,
+        (uint8_t *)mpu_msg, mpu_len, 100);
+}
+
+mpu_status = MPU6050_Init(&hi2c1);
+
+mpu_len = snprintf(mpu_msg,
+    sizeof(mpu_msg),
+    "MPU INIT: %s\r\n",
+    mpu_status == HAL_OK ? "OK" : "ERROR");
+
+if (mpu_len > 0 && mpu_len < sizeof(mpu_msg)) {
+    HAL_UART_Transmit(&huart1,
+        (uint8_t *)mpu_msg, mpu_len, 100);
+}
+
+
+SelfTest_Run(&hi2c1, &hadc1, &huart1, mpu_id, mpu_status);
+
+/* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
@@ -143,6 +179,40 @@ int main(void)
     }
 
     previous = current;
+
+static uint32_t last_mpu = 0;
+
+if (HAL_GetTick() - last_mpu >= 1000)
+{
+    last_mpu = HAL_GetTick();
+
+    int16_t ax, ay, az;
+
+    if (mpu_status == HAL_OK &&
+        MPU6050_ReadAccel(&hi2c1,
+            &ax, &ay, &az) == HAL_OK)
+    {
+        mpu_len = snprintf(mpu_msg,
+            sizeof(mpu_msg),
+            "ACC X=%d Y=%d Z=%d\r\n",
+            (int)ax, (int)ay, (int)az);
+    }
+    else
+    {
+        mpu_len = snprintf(mpu_msg,
+            sizeof(mpu_msg),
+            "MPU READ ERROR\r\n");
+    }
+
+    if (mpu_len > 0 &&
+        mpu_len < sizeof(mpu_msg))
+    {
+        HAL_UART_Transmit(&huart1,
+            (uint8_t *)mpu_msg,
+            mpu_len, 100);
+    }
+}
+
     static uint32_t last_adc = 0;
 
     if (HAL_GetTick() - last_adc >= 500)
