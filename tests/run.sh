@@ -13,3 +13,7 @@ gcc -Wall -Wextra -I.. -I../../firmware/Core/Inc ../test_mpu6050.c mpu6050.o --c
 ./test_mpu6050
 
 gcov -b mpu6050.gcno
+
+python3 ../test_lab3.py
+
+python3 ../test_commands.py

@@ -150,6 +150,12 @@
       "logic:GND",
       "black",
       []
+    ],
+    [
+      "stm32:A10",
+      "logic:D5",
+      "orange",
+      []
     ]
   ]
 }
