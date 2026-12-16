@@ -21,6 +21,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <string.h>
+
 #include "selftest.h"
 
 #include "mpu6050.h"
@@ -53,6 +55,10 @@ UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
 
+static uint32_t adc_value = 0;
+static uint8_t alarm_active = 0;
+
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -67,6 +73,199 @@ static void MX_USART1_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+typedef struct
+{
+    uint32_t seq;
+    uint32_t tick;
+    uint32_t value;
+    uint32_t type;
+} Event;
+
+static Event event_buffer[32];
+static uint32_t event_head = 0;
+static uint32_t event_count = 0;
+static uint32_t event_total = 0;
+
+static void event_add(uint32_t type, uint32_t value)
+{
+    Event *e = &event_buffer[event_head];
+
+    e->seq = ++event_total;
+    e->tick = HAL_GetTick();
+    e->type = type;
+    e->value = value;
+
+    event_head = (event_head + 1U) % 32U;
+
+    if (event_count < 32U)
+        event_count++;
+
+    uint32_t oldest =
+        (event_head + 32U - event_count) % 32U;
+
+    uint32_t newest =
+        (event_head + 31U) % 32U;
+
+    char buf[96];
+
+    int n = snprintf(buf, sizeof(buf),
+        "EVENT total=%lu count=%lu oldest=%lu newest=%lu\r\n",
+        (unsigned long)event_total,
+        (unsigned long)event_count,
+        (unsigned long)event_buffer[oldest].seq,
+        (unsigned long)event_buffer[newest].seq);
+
+    if (n > 0 && n < (int)sizeof(buf))
+        HAL_UART_Transmit(&huart1,
+            (uint8_t *)buf, n, 20);
+}
+
+
+
+static uint8_t rx_byte;
+static uint8_t rx_buffer[128];
+static volatile uint8_t rx_head;
+static volatile uint8_t rx_tail;
+static volatile uint8_t rx_lost;
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance != USART1)
+        return;
+
+    uint8_t next = (rx_head + 1U) % 128U;
+
+    if (next != rx_tail)
+    {
+        rx_buffer[rx_head] = rx_byte;
+        rx_head = next;
+    }
+    else
+        rx_lost = 1;
+
+    HAL_UART_Receive_IT(&huart1, &rx_byte, 1);
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART1)
+    {
+        rx_lost = 1;
+
+        if (huart->RxState == HAL_UART_STATE_READY)
+            HAL_UART_Receive_IT(&huart1, &rx_byte, 1);
+    }
+}
+
+static void uart_reply(const char *msg)
+{
+    HAL_UART_Transmit(&huart1,
+        (uint8_t *)msg, strlen(msg), 100);
+}
+
+static void button_poll(void)
+{
+static GPIO_PinState stable = GPIO_PIN_SET;
+static GPIO_PinState candidate = GPIO_PIN_SET;
+static uint32_t button_tick = 0;
+
+uint32_t now = HAL_GetTick();
+
+GPIO_PinState current =
+    HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_12);
+
+if (current != candidate)
+{
+    candidate = current;
+    button_tick = now;
+}
+
+if (candidate != stable &&
+    now - button_tick >= 10U)
+{
+    stable = candidate;
+
+    if (stable == GPIO_PIN_RESET)
+    {
+        HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);
+
+        event_add(1, 1);
+uint8_t msg[] = "BUTTON PRESSED\r\n";
+
+        HAL_UART_Transmit(&huart1, msg,
+            sizeof(msg) - 1, 20);
+    }
+}
+
+
+
+}
+
+static void command_poll(HAL_StatusTypeDef status)
+{
+    static char cmd[32];
+    static uint8_t len = 0;
+    static uint8_t discard = 0;
+
+    if (rx_lost)
+    {
+        __disable_irq();
+        rx_tail = rx_head;
+        rx_lost = 0;
+        __enable_irq();
+
+        len = 0;
+        discard = 1;
+        uart_reply("UART RX ERROR\r\n");
+    }
+
+    for (int i = 0; i < 16 && rx_tail != rx_head; i++)
+    {
+        char ch = rx_buffer[rx_tail];
+        rx_tail = (rx_tail + 1U) % 128U;
+
+        if (ch == '\r' || ch == '\n')
+        {
+            cmd[len] = 0;
+
+            if (!discard && len > 0)
+            {
+                if (strcmp(cmd, "STATUS") == 0)
+                {
+                    char buf[128];
+
+                    snprintf(buf, sizeof(buf),
+                        "STATUS MPU=%s ADC=%lu ALARM=%u EVENTS=%lu TOTAL=%lu\r\n",
+                        status == HAL_OK ? "OK" : "ERROR",
+                        (unsigned long)adc_value,
+                        (unsigned)alarm_active,
+                        (unsigned long)event_count,
+                        (unsigned long)event_total);
+
+                    uart_reply(buf);
+                }
+                else if (strcmp(cmd, "RESET") == 0)
+                {
+                    uart_reply("RESET OK\r\n");
+                    NVIC_SystemReset();
+                }
+                else
+                    uart_reply("UNKNOWN COMMAND\r\n");
+            }
+
+            len = 0;
+            discard = 0;
+        }
+        else if (!discard)
+        {
+            if (len < sizeof(cmd)-1)
+                cmd[len++] = ch;
+            else
+                discard = 1;
+        }
+    }
+}
 
 /* USER CODE END 0 */
 
@@ -153,6 +352,9 @@ if (mpu_len > 0 && mpu_len < sizeof(mpu_msg)) {
 
 SelfTest_Run(&hi2c1, &hadc1, &huart1, mpu_id, mpu_status);
 
+HAL_NVIC_SetPriority(USART1_IRQn, 1, 0);
+HAL_NVIC_EnableIRQ(USART1_IRQn);
+HAL_UART_Receive_IT(&huart1, &rx_byte, 1);
 /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -162,36 +364,44 @@ SelfTest_Run(&hi2c1, &hadc1, &huart1, mpu_id, mpu_status);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    static GPIO_PinState previous = GPIO_PIN_SET;
+button_poll();
+command_poll(mpu_status);
+button_poll();
 
-    GPIO_PinState current =
-        HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_12);
-
-    if (current == GPIO_PIN_RESET &&
-        previous == GPIO_PIN_SET)
-    {
-        HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);
-
-        uint8_t msg[] = "BUTTON PRESSED\r\n";
-
-        HAL_UART_Transmit(&huart1, msg,
-                  sizeof(msg) - 1, HAL_MAX_DELAY);
-    }
-
-    previous = current;
-
+    
 static uint32_t last_mpu = 0;
+static uint8_t mpu_fault_reported = 0;
 
-if (HAL_GetTick() - last_mpu >= 1000)
+if (HAL_GetTick() - last_mpu >= 500)
 {
     last_mpu = HAL_GetTick();
 
     int16_t ax, ay, az;
 
-    if (mpu_status == HAL_OK &&
-        MPU6050_ReadAccel(&hi2c1,
-            &ax, &ay, &az) == HAL_OK)
+    
+if (mpu_status != HAL_OK)
+{
+    mpu_status = MPU6050_Init(&hi2c1);
+}
+
+if (mpu_status == HAL_OK)
+{
+    mpu_status =
+        MPU6050_ReadAccel(&hi2c1, &ax, &ay, &az);
+}
+
+if (mpu_status == HAL_OK)
+{
+    if (mpu_fault_reported)
     {
+        mpu_fault_reported = 0;
+        event_add(5, 0);
+
+        uint8_t msg[] = "MPU RECOVERED\r\n";
+        HAL_UART_Transmit(&huart1, msg,
+            sizeof(msg)-1, 20);
+    }
+
         mpu_len = snprintf(mpu_msg,
             sizeof(mpu_msg),
             "ACC X=%d Y=%d Z=%d\r\n",
@@ -202,6 +412,13 @@ if (HAL_GetTick() - last_mpu >= 1000)
         mpu_len = snprintf(mpu_msg,
             sizeof(mpu_msg),
             "MPU READ ERROR\r\n");
+
+if (!mpu_fault_reported)
+{
+    mpu_fault_reported = 1;
+    event_add(4, (uint32_t)mpu_status);
+}
+
     }
 
     if (mpu_len > 0 &&
@@ -213,7 +430,18 @@ if (HAL_GetTick() - last_mpu >= 1000)
     }
 }
 
-    static uint32_t last_adc = 0;
+    
+button_poll();
+
+static uint32_t last_adc = 0;
+static uint8_t adc_started = 0;
+
+if (!adc_started)
+{
+    last_adc = HAL_GetTick() - 250U;
+    adc_started = 1;
+}
+
 
     if (HAL_GetTick() - last_adc >= 500)
     {
@@ -223,11 +451,36 @@ if (HAL_GetTick() - last_mpu >= 1000)
         {
             if (HAL_ADC_PollForConversion(&hadc1, 50) == HAL_OK)
             {
+
+adc_value = HAL_ADC_GetValue(&hadc1);
+
+uint8_t alarm_now = (adc_value > 3000U);
+
+if (alarm_now != alarm_active)
+{
+    alarm_active = alarm_now;
+
+    if (alarm_active)
+    {
+        event_add(2, adc_value);
+uint8_t msg[] = "ALARM ON\r\n";
+        HAL_UART_Transmit(&huart1, msg,
+            sizeof(msg)-1, 20);
+    }
+    else
+    {
+        event_add(3, adc_value);
+uint8_t msg[] = "ALARM OFF\r\n";
+        HAL_UART_Transmit(&huart1, msg,
+            sizeof(msg)-1, 20);
+    }
+}
+
                 char buf[40];
 
                 int n = snprintf(buf, sizeof(buf),
                     "ADC: %lu\r\n",
-                    (unsigned long)HAL_ADC_GetValue(&hadc1));
+                    (unsigned long)adc_value);
 
                 if (n > 0 && n < (int)sizeof(buf))
                 {
@@ -239,7 +492,7 @@ if (HAL_GetTick() - last_mpu >= 1000)
             HAL_ADC_Stop(&hadc1);
           }
     }
-    HAL_Delay(20);
+    
   }
   /* USER CODE END 3 */
 }

@@ -1,4 +1,6 @@
 [wokwi]
+vcdFile = "lab3_new.vcd"
+rfc2217ServerPort = 4000
 version = 1
 firmware = "firmware/build/firmware.hex"
 elf = "firmware/build/firmware.elf"
